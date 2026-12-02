@@ -15,9 +15,274 @@ local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 
-
+-- ========================================================
+-- INDO-KOST LITE: Auto Acc Penyewa + Auto Spin Gratis x10 + Anti-AFK
+-- Semua fitur nyala otomatis saat script dijalankan.
+-- ========================================================
 local isScriptRunning = true
 local Connections = {}
+
+local Loader = { step = function() end }
+
+-- ========================================================
+-- AUTO CLEAN (KOTORAN + SAMPAH) - logika dari script clean, tanpa UI sendiri
+-- ========================================================
+-- 2. Auto Clean Configuration
+local CleanConfig = {
+    TargetName = "kotoran",
+    TargetMaterial = Enum.Material.Plastic,
+    DefaultKosanID = "8833771934_19",
+    DefaultRadius = 9999, -- Default Jarak Jauh (9999 studs untuk jangkauan global)
+    DefaultLoop = 0.1, -- Dipercepat dari 0.5s ke 0.1s
+    MinLoopInterval = 0.02,
+}
+
+local CleanState = {
+    CurrentKosanID = CleanConfig.DefaultKosanID,
+    KosanOwner = "",
+    RoomNumber = "",
+    Radius = CleanConfig.DefaultRadius,
+    LoopInterval = CleanConfig.DefaultLoop,
+}
+
+local function parseKosanID(idString)
+    local parts = string.split(tostring(idString), "_")
+    return parts[1] or "-", parts[2] or "-"
+end
+CleanState.KosanOwner, CleanState.RoomNumber = parseKosanID(CleanState.CurrentKosanID)
+
+
+local function autoDetectOwnKosan()
+    local myId = tostring(LocalPlayer.UserId)
+    local myName = string.lower(LocalPlayer.Name)
+
+    local function attrMatchesMe(obj)
+        local ok, attrs = pcall(function() return obj:GetAttributes() end)
+        if not ok or not attrs then return nil end
+        -- Cek field umum pemilik lebih dulu
+        local ownerVal = attrs.Owner or attrs.OwnerId or attrs.UserId or attrs.PemilikId or attrs.Pemilik
+        if ownerVal and tostring(ownerVal) == myId then
+            local id = attrs.KosanID or attrs.kosanId or attrs.Id or attrs.ID or attrs.RoomId or attrs.RoomNumber
+            if id then return tostring(id) end
+            return nil, true 
+        end
+        local idVal = attrs.KosanID or attrs.kosanId
+        if idVal and string.find(tostring(idVal), myId, 1, true) then
+            return tostring(idVal)
+        end
+        return nil
+    end
+
+    local function nameMatchesMe(obj)
+        if string.match(obj.Name, "^" .. myId .. "_%d+$") then
+            return obj.Name
+        end
+        return nil
+    end
+
+    local best, bestOwnerOnly = nil, nil
+
+    local function scanFolder(container)
+        for _, obj in ipairs(container:GetChildren()) do
+            if obj:IsA("Model") or obj:IsA("Folder") or obj:IsA("BasePart") then
+                local byName = nameMatchesMe(obj)
+                if byName then return byName end
+
+                local byAttr, ownerOnlyHit = attrMatchesMe(obj)
+                if byAttr then return byAttr end
+                if ownerOnlyHit and not bestOwnerOnly then
+                    bestOwnerOnly = obj.Name 
+                end
+
+                for _, sub in ipairs(obj:GetChildren()) do
+                    if sub:IsA("Model") or sub:IsA("BasePart") then
+                        local subByName = nameMatchesMe(sub)
+                        if subByName then return subByName end
+                        local subByAttr = attrMatchesMe(sub)
+                        if subByAttr then return subByAttr end
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
+    for _, child in ipairs(Workspace:GetChildren()) do
+        local lname = string.lower(child.Name)
+        if string.find(lname, "kosan", 1, true) or string.find(lname, "kamar", 1, true)
+            or string.find(lname, "room", 1, true) or string.find(lname, "plot", 1, true) then
+            best = scanFolder(child)
+            if best then break end
+        end
+    end
+
+    if not best then
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("Model") or obj:IsA("BasePart") then
+                local byName = nameMatchesMe(obj)
+                if byName then best = byName break end
+            end
+        end
+    end
+
+    best = best or bestOwnerOnly
+    if best then
+        return true, best
+    end
+    return false, nil
+end
+
+local function applyDetectedKosan(showLog)
+    local ok, id = autoDetectOwnKosan()
+    if ok and id and id ~= "" then
+        CleanState.CurrentKosanID = id
+        CleanState.KosanOwner, CleanState.RoomNumber = parseKosanID(id)
+        if showLog then
+            print("[IndoKost] Kosan sendiri terdeteksi otomatis: " .. id)
+        end
+        return true, id
+    end
+    if showLog then
+        warn("[IndoKost] Kosan sendiri tidak terdeteksi otomatis, silakan isi manual di kotak ID KOSAN.")
+    end
+    return false, nil
+end
+
+pcall(function() applyDetectedKosan(false) end)
+
+
+local function firePrompt(prompt)
+    if typeof(fireproximityprompt) == "function" then
+        local ok = pcall(fireproximityprompt, prompt)
+        if ok then return true end
+    end
+
+    local ok = pcall(function()
+        prompt:InputHoldBegin()
+        task.wait((prompt.HoldDuration or 0) + 0.05)
+        prompt:InputHoldEnd()
+    end)
+    return ok
+end
+
+local function fireInstant(prompt)
+    if typeof(fireproximityprompt) == "function" then
+        return (pcall(fireproximityprompt, prompt))
+    end
+    task.spawn(firePrompt, prompt)
+    return true
+end
+
+local function getExecutorName()
+    if typeof(identifyexecutor) == "function" then
+        local ok, name, version = pcall(identifyexecutor)
+        if ok and name then
+            return tostring(name) .. (version and (" " .. tostring(version)) or "")
+        end
+    end
+    return "Unknown"
+end
+
+print(string.format("[IndoKost] Executor: %s | fireproximityprompt: %s | firesignal: %s | gethui: %s",
+    getExecutorName(),
+    typeof(fireproximityprompt) == "function" and "ya" or "fallback",
+    typeof(firesignal) == "function" and "ya" or "fallback",
+    typeof(gethui) == "function" and "ya" or "CoreGui/PlayerGui"))
+
+Loader.step(0.18, "Menghubungkan remote game...")
+
+
+local CleanEvent = nil
+pcall(function()
+    CleanEvent = ReplicatedStorage
+        :WaitForChild("NKSystem", 5)
+        :WaitForChild("Packages", 5)
+        :WaitForChild("Knit", 5)
+        :WaitForChild("Services", 5)
+        :WaitForChild("KosanStateService", 5)
+        :WaitForChild("RE", 5)
+        :WaitForChild("CleanProgress", 5)
+end)
+
+local function fireCleanSignal(targetId)
+    if not CleanEvent then return end
+    if typeof(firesignal) == "function" then
+        firesignal(CleanEvent.OnClientEvent, targetId, "Kotor", true)
+    else
+        pcall(function() CleanEvent:FireServer(targetId, "Kotor", true) end)
+    end
+end
+
+local function findNearestDirt()
+    local char = LocalPlayer.Character
+    if not char or not char:FindFirstChild("HumanoidRootPart") then return nil end
+    local rootPos = char.HumanoidRootPart.Position
+
+    local nearest, minDist = nil, CleanState.Radius
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("BasePart") and obj.Name:lower() == CleanConfig.TargetName:lower() then
+            if obj.Material == CleanConfig.TargetMaterial then
+                local dist = (obj.Position - rootPos).Magnitude
+                if dist <= minDist then
+                    minDist = dist
+                    nearest = obj
+                end
+            end
+        end
+    end
+    return nearest
+end
+
+Loader.step(0.32, "Remote terhubung ✔")
+
+=
+local TrashConfig = {
+
+    PickupKeywords  = { "sampah", "trash", "garbage", "litter", "plastik", "plastic" },
+    DisposeKeywords = { "tong sampah", "tempat sampah", "trashcan", "trash can", "trash bin", "dustbin", "buang", "dispose" },
+    CleanDoneStreak = 3, 
+
+    RequireFullClean = true,
+    CleanPercentKeywords = { "bersih", "clean", "kebersihan", "kotor" }, 
+    CleanPercentTimeout = 0, 
+
+    MaxCarry = 5, -- kapasitas bawa sampah. SESUAIKAN dengan game
+    FullKeywords = { "penuh", "inventory full", "backpack full", "bag full" },
+    NoPromptLimit = 3,        -- berapa kali berturut-turut tidak ada target sebelum ganti fase
+    DisposePhaseTimeout = 20, -- detik, batas maksimal fase buang sebelum balik ambil
+
+    -- Kecepatan buang sampah (INSTAN: semua sampah di tas dibuang sekaligus tanpa jeda)
+    DisposeLoopInterval = 0,    -- jeda antar loop selama fase BUANG (0 = tiap frame)
+    DisposeRecheckDelay = 0.15, -- detik tunggu agar tas ter-update sebelum burst buang berikutnya (cegah spam)
+
+    -- Kecepatan ambil sampah (INSTAN: semua sampah ditekan sekaligus tanpa jeda sampai penuh)
+    EKeyInstant = true,         -- tekan E = ambil/buang sampah instan + prompt sampah/tong tanpa tahan tombol
+    PickupFireDelay = 0,        -- detik jeda antar ambil sampah (0 = instan). Bisa diubah di GUI
+    DisposeFireDelay = 0,       -- detik jeda antar buang sampah (0 = instan). Bisa diubah di GUI
+    PickupRecheckDelay = 0.2,   -- detik tunggu agar tas ter-update sebelum burst ambil berikutnya (cegah kelebihan)
+    PickupLoopInterval = 0,     -- jeda antar loop selama fase AMBIL (0 = tiap frame)
+
+    -- Buang hanya ke tong milik kosan sendiri
+    OwnBinOnly = true,          -- true = hanya tong yang cocok dengan ID kosan / owner kita
+    DisposeFallbackRadius = 150 -- studs. Bila tidak ada tong yang cocok owner, pakai tong terdekat
+                                -- dari lokasi ambil sampah dalam radius ini. 0 = tanpa fallback
+}
+
+local TrashState = {
+    Enabled = true,         -- ikut alur sampah setelah rumah bersih
+    Phase = "BERSIH",       -- "BERSIH" > "TUNGGU" > "AMBIL" > "BUANG"
+    PickupCount = 0,
+    DisposeCount = 0,
+    PickedSinceDispose = 0,
+    DisposedThisPhase = 0,
+    ToolDetected = false,   -- true bila sampah terdeteksi sebagai Tool di Backpack
+    NoticeCached = false,
+    HomePos = nil,          -- lokasi terakhir ambil sampah (jangkar kosan sendiri)
+    LastBinLogged = nil,
+    BinPrompt = nil         -- tong sampah yang di-cache selama fase BUANG
+}
+
+local onTrashUpdate = function() end -- diisi oleh GUI
 
 local function hasKeyword(text, list)
     for _, kw in ipairs(list) do
@@ -28,6 +293,182 @@ local function hasKeyword(text, list)
     return false
 end
 
+local function promptSignature(prompt)
+    local parts = { prompt.Name, prompt.ActionText, prompt.ObjectText }
+    local inst = prompt.Parent
+    for _ = 1, 3 do
+        if not inst or inst == Workspace then break end
+        table.insert(parts, inst.Name)
+        inst = inst.Parent
+    end
+    return string.lower(table.concat(parts, " "))
+end
+
+local function promptPosition(prompt)
+    local parent = prompt.Parent
+    if not parent then return nil end
+    if parent:IsA("BasePart") then
+        return parent.Position
+    elseif parent:IsA("Attachment") then
+        return parent.WorldPosition
+    elseif parent:IsA("Model") then
+        local ok, pivot = pcall(function() return parent:GetPivot() end)
+        if ok then return pivot.Position end
+    end
+    return nil
+end
+
+-- Token identitas kosan sendiri (huruf kecil, minimal 4 karakter agar tidak salah cocok)
+local function ownerTokens()
+    local tokens = {}
+    local function add(v)
+        v = string.lower(tostring(v or ""))
+        if #v >= 4 and v ~= "-" then table.insert(tokens, v) end
+    end
+    add(CleanState.CurrentKosanID) -- UserID_RoomID lengkap
+    add(CleanState.KosanOwner)     -- UserID pemilik
+    add(LocalPlayer.UserId)
+    add(LocalPlayer.Name)
+    add(LocalPlayer.DisplayName)
+    return tokens
+end
+
+-- Apakah objek (atau salah satu parent-nya sampai Workspace) milik kosan kita?
+-- Dicek lewat nama dan Attribute (mis. Owner / UserId / KosanID).
+local function isOwnedByMe(inst, tokens)
+    local node = inst
+    while node and node ~= Workspace and node ~= game do
+        local lname = string.lower(node.Name)
+        for _, tk in ipairs(tokens) do
+            if string.find(lname, tk, 1, true) then return true end
+        end
+
+        local okAttr, attrs = pcall(function() return node:GetAttributes() end)
+        if okAttr and attrs then
+            for _, value in pairs(attrs) do
+                local sv = string.lower(tostring(value))
+                for _, tk in ipairs(tokens) do
+                    if sv == tk or string.find(sv, tk, 1, true) then return true end
+                end
+            end
+        end
+
+        node = node.Parent
+    end
+    return false
+end
+
+local function logBinChoice(prompt, owned)
+    if prompt == TrashState.LastBinLogged then return end
+    TrashState.LastBinLogged = prompt
+    if prompt then
+        print(string.format("[IndoKost] Tong dipilih (%s): %s",
+            owned and "cocok owner" or "fallback terdekat", prompt:GetFullName()))
+    else
+        warn("[IndoKost] Tidak ada tong milik kosan sendiri yang ditemukan (cek ID kosan / DisposeFallbackRadius)")
+    end
+end
+
+local function findNearestTrashPrompt(isDispose)
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return nil end
+
+    local ownOnly = isDispose and TrashConfig.OwnBinOnly
+    local tokens = ownOnly and ownerTokens() or nil
+    local anchor = TrashState.HomePos or hrp.Position
+
+    local best, bestDist = nil, math.huge   -- terdekat (atau terdekat milik sendiri)
+    local fb, fbDist = nil, math.huge       -- cadangan: terdekat dari jangkar kosan
+
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("ProximityPrompt") and obj.Enabled then
+            local sig = promptSignature(obj)
+            local isBin = hasKeyword(sig, TrashConfig.DisposeKeywords)
+            local match
+            if isDispose then
+                match = isBin
+            else
+                -- Pick up: cocok "sampah" tapi BUKAN tempat sampah
+                match = (not isBin) and hasKeyword(sig, TrashConfig.PickupKeywords)
+            end
+
+            if match then
+                local pos = promptPosition(obj)
+                if pos then
+                    local dist = (pos - hrp.Position).Magnitude
+                    if ownOnly then
+                        if isOwnedByMe(obj, tokens) then
+                            if dist < bestDist then
+                                bestDist = dist
+                                best = obj
+                            end
+                        elseif TrashConfig.DisposeFallbackRadius > 0 then
+                            local d2 = (pos - anchor).Magnitude
+                            if d2 <= TrashConfig.DisposeFallbackRadius and d2 < fbDist then
+                                fbDist = d2
+                                fb = obj
+                            end
+                        end
+                    elseif dist < bestDist then
+                        bestDist = dist
+                        best = obj
+                    end
+                end
+            end
+        end
+    end
+
+    if ownOnly then
+        local chosen = best or fb
+        logBinChoice(chosen, best ~= nil)
+        return chosen
+    end
+    return best
+end
+
+-- Kumpulkan SEMUA prompt ambil sampah sekali scan, urut dari yang terdekat
+local function findPickupPrompts()
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return {} end
+
+    local list = {}
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("ProximityPrompt") and obj.Enabled then
+            local sig = promptSignature(obj)
+            if (not hasKeyword(sig, TrashConfig.DisposeKeywords)) and hasKeyword(sig, TrashConfig.PickupKeywords) then
+                local pos = promptPosition(obj)
+                if pos then
+                    local dist = (pos - hrp.Position).Magnitude
+                    if dist <= CleanState.Radius then -- hanya sampah dalam radius
+                        table.insert(list, { prompt = obj, pos = pos, dist = dist })
+                    end
+                end
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.dist < b.dist end)
+    return list
+end
+
+-- Hitung sampah yang sedang dibawa (Tool di Backpack / Character)
+local function getCarriedTrash()
+    local n = 0
+    local function scan(container)
+        if not container then return end
+        for _, item in ipairs(container:GetChildren()) do
+            if item:IsA("Tool") and hasKeyword(string.lower(item.Name), TrashConfig.PickupKeywords) then
+                n += 1
+            end
+        end
+    end
+    scan(LocalPlayer:FindFirstChildOfClass("Backpack"))
+    scan(LocalPlayer.Character)
+    return n
+end
+
+-- Cek notifikasi "penuh" yang tampil di layar
 local function guiShown(obj)
     local inst = obj
     while inst and inst ~= PlayerGui do
@@ -39,10 +480,379 @@ local function guiShown(obj)
     return true
 end
 
+local lastNoticeScan = 0
+local function fullNoticeVisible()
+    if os.clock() - lastNoticeScan < 1 then
+        return TrashState.NoticeCached
+    end
+    lastNoticeScan = os.clock()
+
+    local found = false
+    for _, obj in ipairs(PlayerGui:GetDescendants()) do
+        if obj:IsA("TextLabel") and obj.Text ~= "" and obj.TextTransparency < 1 and guiShown(obj) then
+            if hasKeyword(string.lower(obj.Text), TrashConfig.FullKeywords) then
+                found = true
+                break
+            end
+        end
+    end
+    TrashState.NoticeCached = found
+    return found
+end
+
+local function isTrashFull()
+    local carried = getCarriedTrash()
+    if carried > 0 then TrashState.ToolDetected = true end
+
+    -- 1) Jumlah sampah di tas mencapai kapasitas
+    if carried >= TrashConfig.MaxCarry then return true end
+    -- 2) Muncul notifikasi tas penuh di layar
+    if fullNoticeVisible() then return true end
+    -- 3) Cadangan (sampah bukan Tool): hitung jumlah pick up
+    if not TrashState.ToolDetected and TrashState.PickedSinceDispose >= TrashConfig.MaxCarry then
+        return true
+    end
+    return false
+end
+
+local function isTrashEmpty()
+    if TrashState.DisposedThisPhase < 1 then return false end
+    if TrashState.ToolDetected then
+        return getCarriedTrash() == 0
+    end
+    local need = math.clamp(TrashState.PickedSinceDispose, 1, TrashConfig.MaxCarry)
+    return TrashState.DisposedThisPhase >= need
+end
+
+-- Baca persen kebersihan rumah dari UI game (teks berisi angka + "%")
+-- Return: angka 0-100, atau nil bila tidak ditemukan
+local lastPctScan = 0
+local cachedPct = nil
+local function readCleanPercent()
+    if os.clock() - lastPctScan < 0.5 then
+        return cachedPct
+    end
+    lastPctScan = os.clock()
+
+    local found = nil
+    for _, obj in ipairs(PlayerGui:GetDescendants()) do
+        if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and obj.Text ~= "" and guiShown(obj) then
+            local text = string.lower(obj.Text)
+            local num = string.match(text, "(%d+%.?%d*)%s*%%")
+            if num then
+                -- Cocokkan teks + nama objek & 3 parent dengan kata kunci kebersihan
+                local parts = { text, obj.Name }
+                local inst = obj.Parent
+                for _ = 1, 3 do
+                    if not inst or inst == PlayerGui then break end
+                    table.insert(parts, string.lower(inst.Name))
+                    inst = inst.Parent
+                end
+                if hasKeyword(table.concat(parts, " "), TrashConfig.CleanPercentKeywords) then
+                    found = tonumber(num)
+                    break
+                end
+            end
+        end
+    end
+
+    cachedPct = found
+    return found
+end
+
+local isCleanRunning = false
+local cleanThread = nil
+
+-- Ambil INSTAN (tanpa TP, tanpa jeda): tekan semua prompt sampah sekaligus sampai tas penuh
+-- Return: "noprompt" | "nofire" | "ok"
+local lastPickupBurst = 0
+local function pickupBurst(manual)
+    -- Beri waktu tas ter-update setelah burst sebelumnya agar tidak kelebihan ambil
+    if os.clock() - lastPickupBurst < TrashConfig.PickupRecheckDelay then return "ok" end
+
+    local list = findPickupPrompts()
+    if #list == 0 then return "noprompt" end
+
+    local carried = getCarriedTrash()
+    if carried > 0 then TrashState.ToolDetected = true end
+    local used = TrashState.ToolDetected and carried or TrashState.PickedSinceDispose
+    local room = TrashConfig.MaxCarry - used
+    if room < 1 then return "ok" end -- tas sudah penuh, biar loop lanjut ke BUANG
+
+    local picked = 0
+    for _, item in ipairs(list) do
+        if picked >= room or (not manual and not isCleanRunning) or not isScriptRunning then break end
+        local prompt = item.prompt
+        if prompt.Parent and prompt.Enabled then
+            pcall(function()
+                prompt.RequiresLineOfSight = false
+                prompt.MaxActivationDistance = 999999
+                prompt.HoldDuration = 0
+            end)
+
+            if fireInstant(prompt) then
+                picked += 1
+                TrashState.HomePos = item.pos
+                TrashState.PickupCount += 1
+                TrashState.PickedSinceDispose += 1
+                if TrashConfig.PickupFireDelay > 0 then task.wait(TrashConfig.PickupFireDelay) end
+            end
+        end
+    end
+
+    if picked > 0 then lastPickupBurst = os.clock() end
+    return picked > 0 and "ok" or "nofire"
+end
+
+-- Buang INSTAN (tanpa TP, tanpa jeda): cari tong 1x, lalu buang semua sampah sekaligus
+-- Return: "noprompt" | "nofire" | "ok"
+local lastDisposeBurst = 0
+local function disposeBurst(manual)
+    if os.clock() - lastDisposeBurst < TrashConfig.DisposeRecheckDelay then return "ok" end
+
+    -- Tong di-cache selama fase BUANG supaya tidak scan Workspace tiap loop
+    local prompt = TrashState.BinPrompt
+    if not (prompt and prompt.Parent and prompt.Enabled) then
+        prompt = findNearestTrashPrompt(true)
+        TrashState.BinPrompt = prompt
+    end
+    if not prompt then return "noprompt" end
+
+    pcall(function()
+        prompt.RequiresLineOfSight = false
+        prompt.MaxActivationDistance = 999999
+        prompt.HoldDuration = 0
+    end)
+
+    local shots
+    if TrashState.ToolDetected then
+        shots = math.max(getCarriedTrash(), 1)
+    else
+        shots = math.clamp(TrashState.PickedSinceDispose, 1, TrashConfig.MaxCarry)
+    end
+
+    local fired = 0
+    for _ = 1, shots do
+        if (not manual and not isCleanRunning) or not isScriptRunning then break end
+        if not prompt.Parent or not prompt.Enabled then break end
+
+        if not fireInstant(prompt) then break end
+        fired += 1
+        TrashState.DisposeCount += 1
+        TrashState.DisposedThisPhase += 1
+        if TrashConfig.DisposeFireDelay > 0 then task.wait(TrashConfig.DisposeFireDelay) end
+    end
+
+    if fired > 0 then lastDisposeBurst = os.clock() end
+    return fired > 0 and "ok" or "nofire"
+end
+
+local function setCleanPhase(phase)
+    local prev = TrashState.Phase
+    TrashState.Phase = phase
+    if phase == "BUANG" then
+        TrashState.DisposedThisPhase = 0
+        TrashState.BinPrompt = nil
+    elseif phase == "BERSIH" and prev == "BUANG" then
+        TrashState.PickedSinceDispose = 0
+    end
+    onTrashUpdate()
+end
+
+Loader.step(0.44, "Menyiapkan Auto Clean...")
+
+local function cleanDirtStep(target)
+    -- Tanpa teleport ke kotoran: dibersihkan dari jarak jauh lewat signal + prompt
+    fireCleanSignal(CleanState.CurrentKosanID)
+
+    -- Bypass jarak ProximityPrompt kotoran
+    local prompt = target:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if prompt then
+        prompt.RequiresLineOfSight = false
+        prompt.MaxActivationDistance = 999999
+        prompt.HoldDuration = 0
+        if prompt.Enabled then
+            pcall(firePrompt, prompt)
+        end
+    end
+end
+
+-- Alur: BERSIH (kotoran) > TUNGGU (sampah muncul) > AMBIL (sampai penuh) > BUANG > BERSIH ...
+local function startCleaningLoop()
+    cleanThread = task.spawn(function()
+        local noDirtStreak = 0
+        local noPromptStreak = 0
+        local disposeStart = 0
+        local waitFullStart = nil
+
+        setCleanPhase("BERSIH")
+
+        while isCleanRunning and isScriptRunning do
+            local phase = TrashState.Phase
+
+            if not TrashState.Enabled then
+                -- Mode sampah dimatikan: hanya bersihkan kotoran seperti biasa
+                phase = "BERSIH"
+                if TrashState.Phase ~= "BERSIH" then setCleanPhase("BERSIH") end
+            end
+
+            if phase == "BERSIH" then
+                if TrashState.Enabled then
+                    TrashState.CleanPercent = readCleanPercent()
+                end
+
+                local target = findNearestDirt()
+                if target then
+                    noDirtStreak = 0
+                    waitFullStart = nil
+                    cleanDirtStep(target)
+                else
+                    noDirtStreak += 1
+                    if TrashState.Enabled and noDirtStreak >= TrashConfig.CleanDoneStreak then
+                        -- Tidak ada kotoran: pastikan kebersihan sudah 100% dulu
+                        local pct = TrashConfig.RequireFullClean and TrashState.CleanPercent or nil
+                        local done = (pct == nil) or (pct >= 100)
+
+                        if not done and TrashConfig.CleanPercentTimeout > 0 then
+                            waitFullStart = waitFullStart or os.clock()
+                            if os.clock() - waitFullStart >= TrashConfig.CleanPercentTimeout then
+                                done = true
+                            end
+                        end
+
+                        if done then
+                            noDirtStreak = 0
+                            waitFullStart = nil
+                            -- Rumah 100% bersih -> tunggu sampah muncul
+                            setCleanPhase("TUNGGU")
+                        end
+                    end
+                end
+
+            elseif phase == "TUNGGU" then
+                if findNearestDirt() then
+                    -- Ada kotoran baru: bersihkan dulu
+                    setCleanPhase("BERSIH")
+                elseif findNearestTrashPrompt(false) then
+                    -- Sampah sudah muncul: mulai ambil
+                    noPromptStreak = 0
+                    setCleanPhase("AMBIL")
+                end
+
+            elseif phase == "AMBIL" then
+                local result = pickupBurst()
+                noPromptStreak = (result == "ok") and 0 or (noPromptStreak + 1)
+
+                local full = isTrashFull()
+                local noMore = noPromptStreak >= TrashConfig.NoPromptLimit
+                local carrying = getCarriedTrash() > 0 or TrashState.PickedSinceDispose > 0
+
+                if full or (noMore and carrying) then
+                    -- Penuh (atau sampah habis tapi masih bawa) -> buang
+                    noPromptStreak = 0
+                    disposeStart = os.clock()
+                    setCleanPhase("BUANG")
+                elseif noMore then
+                    -- Tidak ada sampah lagi dan tidak membawa apa-apa -> tunggu lagi
+                    noPromptStreak = 0
+                    setCleanPhase("TUNGGU")
+                end
+
+            elseif phase == "BUANG" then
+                local result = disposeBurst()
+                noPromptStreak = (result == "ok") and 0 or (noPromptStreak + 1)
+
+                local timedOut = (os.clock() - disposeStart) >= TrashConfig.DisposePhaseTimeout
+                local noBin = noPromptStreak >= TrashConfig.NoPromptLimit
+                if isTrashEmpty() or timedOut or noBin then
+                    noPromptStreak = 0
+                    noDirtStreak = 0
+                    setCleanPhase("BERSIH")
+                end
+            end
+
+            onTrashUpdate()
+            if TrashState.Phase == "BUANG" then
+                task.wait(math.min(CleanState.LoopInterval, TrashConfig.DisposeLoopInterval))
+            elseif TrashState.Phase == "AMBIL" then
+                task.wait(math.min(CleanState.LoopInterval, TrashConfig.PickupLoopInterval))
+            else
+                task.wait(CleanState.LoopInterval)
+            end
+        end
+    end)
+end
+
+local function stopCleaningLoop()
+    isCleanRunning = false
+    if cleanThread then
+        task.cancel(cleanThread)
+        cleanThread = nil
+    end
+    TrashState.Phase = "BERSIH"
+    TrashState.PickedSinceDispose = 0
+    TrashState.DisposedThisPhase = 0
+    TrashState.CleanPercent = nil
+    onTrashUpdate()
+end
+
+-- ========================================================
+-- TEKAN E = INSTAN
+-- 1) Prompt sampah/tong tidak perlu tahan tombol (HoldDuration = 0) saat muncul
+-- 2) Tombol E memicu ambil/buang sampah sekaligus (tidak perlu Auto Clean menyala)
+-- ========================================================
+do
+    local ProximityPromptService = game:GetService("ProximityPromptService")
+
+    table.insert(Connections, ProximityPromptService.PromptShown:Connect(function(prompt)
+        if not TrashConfig.EKeyInstant then return end
+        pcall(function()
+            local sig = promptSignature(prompt)
+            if hasKeyword(sig, TrashConfig.DisposeKeywords) or hasKeyword(sig, TrashConfig.PickupKeywords) then
+                prompt.HoldDuration = 0
+                prompt.RequiresLineOfSight = false
+            end
+        end)
+    end))
+
+    local eBusy = false
+    local function instantEAction()
+        local carried = getCarriedTrash()
+        if carried > 0 then TrashState.ToolDetected = true end
+        local carrying = carried > 0 or (not TrashState.ToolDetected and TrashState.PickedSinceDispose > 0)
+
+        if carrying and (isTrashFull() or #findPickupPrompts() == 0) then
+            TrashState.BinPrompt = nil -- cari tong terbaru
+            disposeBurst(true)
+            if getCarriedTrash() == 0 then TrashState.PickedSinceDispose = 0 end
+        else
+            pickupBurst(true)
+        end
+        onTrashUpdate()
+    end
+
+    table.insert(Connections, UserInputService.InputBegan:Connect(function(input)
+        if not TrashConfig.EKeyInstant or input.KeyCode ~= Enum.KeyCode.E then return end
+        if UserInputService:GetFocusedTextBox() then return end -- sedang mengetik
+        if eBusy or not isScriptRunning then return end
+        eBusy = true
+        task.spawn(function()
+            pcall(instantEAction)
+            eBusy = false
+        end)
+    end))
+end
+
+
+
+-- ========================================================
+-- AUTO ACC PENYEWA
+-- ========================================================
 local TenantConfig = {
     Interval = 1,          -- detik antar permintaan terima penyewa
     SpinAt = 10,           -- spin gratis saat jumlah penyewa mencapai angka ini
     SpinPollInterval = 2,  -- detik antar pengecekan jumlah penyewa
+    -- Kata kunci untuk mencari jumlah penyewa di UI / attribute (huruf kecil)
     TenantKeywords = { "penyewa", "tenant" }
 }
 
@@ -60,7 +870,7 @@ local TenantState = {
 
 local tenantRF = nil
 local tenantThread = nil
-local onTenantUpdate = function() end 
+local onTenantUpdate = function() end -- diisi oleh GUI
 
 local function getTenantRemote()
     if tenantRF and tenantRF.Parent then return tenantRF end
@@ -93,7 +903,8 @@ local function getSpinRemote()
     return spinRF
 end
 
-
+-- Deteksi jumlah penyewa saat ini.
+-- Return: jumlah (angka), sumber ("UI" / "Attr"), atau nil bila tidak ditemukan
 local function readTenantCount()
     -- 1) UI: teks seperti "Penyewa: 10/10" atau "Penyewa 10"
     for _, obj in ipairs(PlayerGui:GetDescendants()) do
@@ -122,7 +933,7 @@ local function readTenantCount()
         end
     end
 
-
+    -- 2) Attribute pemain
     local okAttr, attrs = pcall(function() return LocalPlayer:GetAttributes() end)
     if okAttr and attrs then
         for name, value in pairs(attrs) do
@@ -132,7 +943,7 @@ local function readTenantCount()
         end
     end
 
-
+    -- 3) leaderstats / Value di dalam pemain
     for _, child in ipairs(LocalPlayer:GetDescendants()) do
         if (child:IsA("NumberValue") or child:IsA("IntValue"))
             and hasKeyword(string.lower(child.Name), TenantConfig.TenantKeywords) then
@@ -177,7 +988,7 @@ local function doSpin()
     return ok
 end
 
-
+-- Watcher: spin gacha otomatis saat penyewa sudah 10
 local spinWatcher = nil
 
 local function startSpinWatcher()
@@ -191,14 +1002,14 @@ local function startSpinWatcher()
             if count ~= nil then
                 if count >= TenantConfig.SpinAt then
                     if TenantState.SpinArmed then
-                        TenantState.SpinArmed = false 
+                        TenantState.SpinArmed = false -- cegah spin berulang selama penyewa masih >= 10
                         doSpin()
                     end
                 else
-                    TenantState.SpinArmed = true 
+                    TenantState.SpinArmed = true -- penyewa turun: siap spin lagi saat mencapai 10
                 end
             else
-
+                -- Cadangan: jumlah penyewa tidak terbaca -> hitung dari yang diterima script
                 if TenantState.AcceptCount - TenantState.SpinBaseline >= TenantConfig.SpinAt then
                     TenantState.SpinBaseline += TenantConfig.SpinAt
                     doSpin()
@@ -227,7 +1038,7 @@ local function startTenantWorker()
             local rf = getTenantRemote()
             if rf then
                 local ok, result = pcall(function()
-                    return rf:InvokeServer(true)
+                    return rf:InvokeServer(true) -- true = terima penyewa
                 end)
                 if ok then
                     TenantState.CallCount += 1
@@ -255,11 +1066,13 @@ local function stopTenantWorker()
     end
 end
 
-
+-- ========================================================
+-- ANTI-AFK (CEGAH KICK IDLE 20 MENIT)
+-- ========================================================
 local isAntiAfkRunning = false
 local antiAfkConn = nil
 local antiAfkThread = nil
-local ANTI_AFK_INTERVAL = 55 
+local ANTI_AFK_INTERVAL = 55 -- detik, sinyal cadangan berkala
 
 local function antiAfkPulse()
     local ok = pcall(function()
@@ -268,7 +1081,7 @@ local function antiAfkPulse()
     end)
 
     if not ok then
-
+        -- Cadangan bila VirtualUser tidak tersedia di executor
         pcall(function()
             local vim = game:GetService("VirtualInputManager")
             vim:SendMouseButtonEvent(0, 0, 1, true, game, 0)
@@ -281,9 +1094,10 @@ end
 local function startAntiAfk()
     if antiAfkConn then return end
 
-
+    -- Respon saat Roblox mendeteksi karakter idle
     antiAfkConn = LocalPlayer.Idled:Connect(antiAfkPulse)
 
+    -- Sinyal cadangan berkala
     antiAfkThread = task.spawn(function()
         while isAntiAfkRunning and isScriptRunning do
             task.wait(ANTI_AFK_INTERVAL)
@@ -305,17 +1119,21 @@ local function stopAntiAfk()
     end
 end
 
-
+-- ========================================================
+-- AUTO GACHA BLINDBOX PAKAI UANG (SpinX10WithMoney + ClaimOneMultiReward)
+-- Satu putaran: reset -> spin x10 pakai uang -> buka 10 box satu per satu -> istirahat -> ulang.
+-- Dibungkus satu fungsi agar tidak menambah variabel local di tingkat atas.
+-- ========================================================
 local BlindboxHub = (function()
     local GachaConfig = {
-        SpinMode = "MONEY",      
-        ClaimDelay = 0.20,       
-        CycleCooldown = 2.0     
+        SpinMode = "MONEY",      -- "MONEY" (SpinX10WithMoney) | "GOLD" (SpinX10Natal)
+        ClaimDelay = 0.20,       -- jeda membuka tiap box (detik)
+        CycleCooldown = 2.0      -- jeda istirahat sebelum putaran 10x berikutnya
     }
 
     local GachaState = {
         Running = false,
-        Phase = "IDLE",         
+        Phase = "IDLE",          -- IDLE, RESET, SPINNING, OPENING, COMPLETED, ERROR
         BoxesOpened = 0,
         TotalOpened = 0,
         CycleCount = 0,
@@ -323,8 +1141,9 @@ local BlindboxHub = (function()
         LastResultText = "Belum ada riwayat gacha. Tekan START untuk memulai."
     }
 
-    local cb = { blindbox = function() end } 
+    local cb = { blindbox = function() end } -- diisi oleh GUI
 
+    -- REMOTE RETRIEVAL
     local spinMoneyRF = nil
     local spinGoldRF = nil
     local claimRF = nil
@@ -344,7 +1163,7 @@ local BlindboxHub = (function()
         return rf
     end
 
-
+    -- PARSER HASIL ITEM DARI SERVER
     local function parseItemNames(raw)
         local items = {}
         if type(raw) ~= "table" then return items end
@@ -373,7 +1192,7 @@ local BlindboxHub = (function()
         return items
     end
 
-
+    -- INVOKE REMOTES
     local function doSpinWithMoney()
         if not spinMoneyRF or not spinMoneyRF.Parent then
             spinMoneyRF = getGachaRemote("SpinX10WithMoney")
@@ -417,7 +1236,7 @@ local BlindboxHub = (function()
         end
 
         local ok, res = pcall(function()
-           
+            -- Mengirim boxIndex (1..10) agar hadiah masuk ke tas inventori
             return claimRF:InvokeServer(boxIndex or 1)
         end)
         return ok, res
@@ -433,6 +1252,7 @@ local BlindboxHub = (function()
     end
 
     local function runGachaCycle()
+        -- 1. RESET STATE & HASIL SEBELUMNYA
         GachaState.Phase = "RESET"
         GachaState.BoxesOpened = 0
         table.clear(GachaState.CurrentResults)
@@ -440,6 +1260,7 @@ local BlindboxHub = (function()
         updateUI()
         task.wait(0.3)
 
+        -- 2. PUTAR GACHA 10X (UANG / GOLD NATAL)
         local isGold = (GachaConfig.SpinMode == "GOLD")
         GachaState.Phase = "SPINNING"
         GachaState.LastResultText = isGold
@@ -472,6 +1293,7 @@ local BlindboxHub = (function()
         local parsedItems = parseItemNames(rawResults)
         GachaState.CurrentResults = parsedItems
 
+        -- 3. BUKA SATU PER SATU HINGGA TOTAL 10 BOX
         GachaState.Phase = "OPENING"
         for boxIndex = 1, 10 do
             if not GachaState.Running or not isScriptRunning then break end
@@ -487,6 +1309,7 @@ local BlindboxHub = (function()
             task.wait(GachaConfig.ClaimDelay)
         end
 
+        -- 4. SELESAI 10 BOX & TAMPILKAN HASIL AKHIR
         GachaState.Phase = "COMPLETED"
         GachaState.CycleCount += 1
 
@@ -518,7 +1341,7 @@ local BlindboxHub = (function()
                 if success then
                     task.wait(GachaConfig.CycleCooldown)
                 else
-                    task.wait(2.5)
+                    task.wait(2.5) -- Jeda jika uang habis atau error
                 end
             end
             GachaState.Phase = "IDLE"
@@ -545,7 +1368,10 @@ local BlindboxHub = (function()
     }
 end)()
 
-
+-- ========================================================
+-- HIGH-END CYBER GUI DESIGN (SMITH GANTENG)
+-- ========================================================
+-- Ukuran GUI sedang (menyesuaikan layar, tidak lebih kecil dari 340x445)
 local viewport = (Workspace.CurrentCamera and Workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
 local WIN_WIDTH = math.clamp(400 + 92, 340, math.max(340, viewport.X - 20)) -- 92 = lebar sidebar tab kiri
 local WIN_HEIGHT = math.clamp(500, 445, math.max(445, viewport.Y - 40))
@@ -554,7 +1380,7 @@ local MINI_HEIGHT = 46
 local TWEEN_SMOOTH = TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
 local TWEEN_FAST   = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
-
+-- Matikan instance lama bila script dijalankan ulang
 do
     local genv = (typeof(getgenv) == "function" and getgenv()) or _G
     if genv.__IndoKostShutdown then
@@ -568,6 +1394,7 @@ ScreenGui.Name = "IndoKostUltraHub"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
+-- Pasang GUI: gethui > CoreGui > PlayerGui (otomatis pilih yang tersedia)
 do
     if syn and typeof(syn.protect_gui) == "function" then
         pcall(syn.protect_gui, ScreenGui)
@@ -619,20 +1446,20 @@ MainGradient.Color = ColorSequence.new({
     ColorSequenceKeypoint.new(1.0, Color3.fromRGB(6, 2, 10))
 })
 
-
+-- Gojo Wallpaper Background
 local GojoBg = Instance.new("ImageLabel")
 GojoBg.Name = "GojoBg"
 GojoBg.Size = UDim2.new(1, 0, 1, 0)
 GojoBg.Position = UDim2.new(0, 0, 0, 0)
 GojoBg.BackgroundTransparency = 1
-GojoBg.Image = "rbxassetid://15134244566" 
+GojoBg.Image = "rbxassetid://15134244566" -- Gojo Satoru poster
 GojoBg.ScaleType = Enum.ScaleType.Crop
 GojoBg.ImageTransparency = 0.72
 GojoBg.ZIndex = 0
 GojoBg.Parent = MainFrame
 Instance.new("UICorner", GojoBg).CornerRadius = UDim.new(0, 16)
 
-
+-- Dark overlay di atas wallpaper agar teks tetap terbaca
 local BgOverlay = Instance.new("Frame")
 BgOverlay.Name = "BgOverlay"
 BgOverlay.Size = UDim2.new(1, 0, 1, 0)
@@ -644,7 +1471,9 @@ BgOverlay.ZIndex = 1
 BgOverlay.Parent = MainFrame
 Instance.new("UICorner", BgOverlay).CornerRadius = UDim.new(0, 16)
 
-
+-- ========================================================
+-- HEADER BAR [JJK THEME]
+-- ========================================================
 local Header = Instance.new("Frame")
 Header.Name = "Header"
 Header.Size = UDim2.new(1, 0, 0, MINI_HEIGHT)
@@ -667,6 +1496,7 @@ HeaderGrad.Color = ColorSequence.new({
     ColorSequenceKeypoint.new(1, Color3.fromRGB(8, 3, 14))
 })
 
+-- Gojo Avatar Image (JJK)
 local GojoFrame = Instance.new("Frame")
 GojoFrame.Size = UDim2.new(0, 36, 0, 36)
 GojoFrame.Position = UDim2.new(0, 6, 0.5, -18)
@@ -683,11 +1513,12 @@ local GojoImage = Instance.new("ImageLabel")
 GojoImage.Size = UDim2.new(1, 0, 1, 0)
 GojoImage.Position = UDim2.new(0, 0, 0, 0)
 GojoImage.BackgroundTransparency = 1
-GojoImage.Image = "rbxassetid://11486398809" 
+GojoImage.Image = "rbxassetid://11486398809" -- Gojo Satoru JJK
 GojoImage.ScaleType = Enum.ScaleType.Crop
 GojoImage.Parent = GojoFrame
 Instance.new("UICorner", GojoImage).CornerRadius = UDim.new(0, 8)
 
+-- Title & Creator Subtitle (Smith Ganteng)
 local TitleLabel = Instance.new("TextLabel")
 TitleLabel.Size = UDim2.new(1, -160, 0, 18)
 TitleLabel.Position = UDim2.new(0, 50, 0, 6)
@@ -699,6 +1530,7 @@ TitleLabel.TextSize = 12
 TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 TitleLabel.Parent = Header
 
+-- JJK Red glow text gradient
 local TitleGrad = Instance.new("UIGradient", TitleLabel)
 TitleGrad.Rotation = 0
 TitleGrad.Color = ColorSequence.new({
@@ -718,6 +1550,7 @@ SubTitleLabel.TextSize = 9
 SubTitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 SubTitleLabel.Parent = Header
 
+-- Control Buttons (Minimize & Close) [JJK]
 local HeaderControls = Instance.new("Frame")
 HeaderControls.Size = UDim2.new(0, 68, 1, 0)
 HeaderControls.Position = UDim2.new(1, -74, 0, 0)
@@ -759,17 +1592,21 @@ end
 local MiniBtn = createHeaderIconBtn("—", Color3.fromRGB(60, 20, 40), Color3.fromRGB(220, 160, 180))
 local CloseBtn = createHeaderIconBtn("✕", Color3.fromRGB(180, 15, 35), Color3.fromRGB(255, 100, 120))
 
+-- JJK Sukuna small portrait (kanan header, sebelum tombol control)
 local SukunaPortrait = Instance.new("ImageLabel")
 SukunaPortrait.Name = "SukunaPortrait"
 SukunaPortrait.Size = UDim2.new(0, 28, 0, 36)
 SukunaPortrait.Position = UDim2.new(1, -108, 0.5, -18)
 SukunaPortrait.BackgroundTransparency = 1
-SukunaPortrait.Image = "rbxassetid://6521912815" 
+SukunaPortrait.Image = "rbxassetid://6521912815" -- Sukuna portrait
 SukunaPortrait.ScaleType = Enum.ScaleType.Fit
 SukunaPortrait.ImageTransparency = 0.15
 SukunaPortrait.Parent = Header
 
-
+-- ========================================================
+-- TAB BAR (PILL SEGMENTED CONTROLS) [JJK]
+-- ========================================================
+-- JJK Decorative Banner Strip (di bawah header, di atas tab bar)
 local JJKBanner = Instance.new("Frame")
 JJKBanner.Name = "JJKBanner"
 JJKBanner.Size = UDim2.new(1, 0, 0, 5)
@@ -787,6 +1624,7 @@ JJKBannerGrad.Color = ColorSequence.new({
     ColorSequenceKeypoint.new(1, Color3.fromRGB(80, 0, 15))
 })
 
+-- Bagian UI di bawah dibungkus satu fungsi agar variabelnya tidak menumpuk di fungsi utama
 local _ = (function()
 local TabBar = Instance.new("Frame")
 TabBar.Name = "TabBar"
@@ -830,7 +1668,9 @@ end
 local TabTenantBtn = createTabPill("🏠 SEWA")
 local TabBlindboxBtn = createTabPill("🎁 BLINDBOX")
 
-
+-- ========================================================
+-- CONTENT CONTAINER
+-- ========================================================
 local ContentFrame = Instance.new("Frame")
 ContentFrame.Name = "ContentFrame"
 ContentFrame.Size = UDim2.new(1, -112, 1, -(MINI_HEIGHT + 44))
@@ -852,6 +1692,7 @@ local function createModernCard(parent, height, posY)
     return card
 end
 
+-- Helper tombol START/STOP besar (dipakai tab Penyewa)
 local function createHeroToggle(parent, name, text, posY)
     local btn = Instance.new("TextButton")
     btn.Name = name
@@ -877,6 +1718,9 @@ local function createHeroToggle(parent, name, text, posY)
 end
 
 
+-- ========================================================
+-- TAB: AUTO ACC PENYEWA (TOMBOL TERPISAH)
+-- ========================================================
 local TenantPage = Instance.new("Frame")
 TenantPage.Name = "TenantPage"
 TenantPage.Size = UDim2.new(1, 0, 1, 0)
@@ -947,8 +1791,9 @@ do
     info.TextWrapped = true
     info.Parent = infoCard
 
-    local toggleBtn, toggleGrad = createHeroToggle(TenantPage, "ToggleTenantBtn", "▶  START AUTO ACC PENYEWA", -140)
-    local spinBtn, spinGrad = createHeroToggle(TenantPage, "ToggleSpinBtn", "▶  START AUTO SPIN (SAAT 10 PENYEWA)", -92)
+    local toggleBtn, toggleGrad = createHeroToggle(TenantPage, "ToggleTenantBtn", "▶  START AUTO ACC PENYEWA", -188)
+    local spinBtn, spinGrad = createHeroToggle(TenantPage, "ToggleSpinBtn", "▶  START AUTO SPIN (SAAT 10 PENYEWA)", -140)
+    local cleanBtn, cleanGrad = createHeroToggle(TenantPage, "ToggleCleanBtn", "▶  START AUTO CLEAN", -92)
     local afkBtn, afkGrad = createHeroToggle(TenantPage, "ToggleAfkBtn", "▶  START ANTI AFK", -44)
 
     onTenantUpdate = function()
@@ -1031,12 +1876,53 @@ do
     end
     table.insert(Connections, afkBtn.Activated:Connect(toggleAntiAfk))
 
+    -- Auto Clean (kotoran + sampah): tombol + info fase di teks tombol
+    local CLEAN_PHASE = { BERSIH = "BERSIHKAN", TUNGGU = "TUNGGU SAMPAH", AMBIL = "AMBIL SAMPAH", BUANG = "BUANG SAMPAH" }
+    onTrashUpdate = function()
+        if not isCleanRunning then return end
+        if not TrashState.Enabled then
+            cleanBtn.Text = "■  STOP AUTO CLEAN  [BERSIHKAN]"
+            return
+        end
+        local label = CLEAN_PHASE[TrashState.Phase] or TrashState.Phase
+        if TrashState.Phase == "BERSIH" and TrashState.CleanPercent then
+            label = string.format("%s %d%%", label, math.floor(TrashState.CleanPercent))
+        elseif TrashState.Phase == "AMBIL" or TrashState.Phase == "BUANG" then
+            label = string.format("%s %d/%d", label, getCarriedTrash(), TrashConfig.MaxCarry)
+        end
+        cleanBtn.Text = "■  STOP AUTO CLEAN  [" .. label .. "]"
+    end
+
+    local function toggleAutoClean()
+        isCleanRunning = not isCleanRunning
+
+        if isCleanRunning then
+            cleanGrad.Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Color3.fromRGB(52, 211, 153)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(16, 185, 129))
+            })
+            cleanBtn.Text = "■  STOP AUTO CLEAN (RUNNING)"
+            startCleaningLoop()
+        else
+            cleanGrad.Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Color3.fromRGB(244, 63, 94)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(225, 29, 72))
+            })
+            cleanBtn.Text = "▶  START AUTO CLEAN"
+            stopCleaningLoop()
+        end
+    end
+    table.insert(Connections, cleanBtn.Activated:Connect(toggleAutoClean))
+
+    -- Nyala otomatis saat skrip dimuat: Auto Acc Penyewa + Auto Spin gratis (x10) + Anti-AFK
     toggleTenantAcc()
     toggleAutoSpin()
     toggleAntiAfk()
 end
 
-
+-- ========================================================
+-- BLINDBOX PAGE (AUTO GACHA PAKAI UANG + BUKA 10 BOX)
+-- ========================================================
 local BlindboxPage = (function()
     local B = BlindboxHub
     local GachaConfig, GachaState = B.GachaConfig, B.GachaState
@@ -1115,6 +2001,7 @@ local BlindboxPage = (function()
     resultLbl.TextYAlignment = Enum.TextYAlignment.Top
     resultLbl.Parent = resultCard
 
+    -- Card input: jeda
     local inputsCard = createModernCard(page, 90, 122)
 
     local function makeInput(name, placeholder, defaultValue, labelText, posY)
@@ -1176,6 +2063,7 @@ local BlindboxPage = (function()
         ClaimInput.Text = tostring(GachaConfig.ClaimDelay)
     end))
 
+    -- Card pilihan mode spin: Uang (SpinX10WithMoney) vs Gold/Natal (SpinX10Natal)
     local modeCard = createModernCard(page, 40, 218)
     local modeLbl = Instance.new("TextLabel")
     modeLbl.Size = UDim2.new(1, -130, 1, 0)
@@ -1256,7 +2144,9 @@ local BlindboxPage = (function()
     return page
 end)()
 
-
+-- ========================================================
+-- FOOTER BAR [JJK THEME]
+-- ========================================================
 local Footer = Instance.new("Frame")
 Footer.Name = "Footer"
 Footer.Size = UDim2.new(1, 0, 0, 22)
@@ -1278,7 +2168,9 @@ FooterLabel.TextColor3 = Color3.fromRGB(180, 20, 40)
 FooterLabel.TextSize = 10
 FooterLabel.Parent = Footer
 
-
+-- ========================================================
+-- TAB SWITCHING ANIMATION
+-- ========================================================
 local TAB_ACTIVE_BG   = Color3.fromRGB(140, 15, 30)
 local TAB_INACTIVE_BG = Color3.fromRGB(12, 5, 18)
 local TAB_ACTIVE_TXT  = Color3.fromRGB(255, 230, 235)
@@ -1306,9 +2198,12 @@ switchTab("Tenant")
 table.insert(Connections, TabTenantBtn.Activated:Connect(function() switchTab("Tenant") end))
 table.insert(Connections, TabBlindboxBtn.Activated:Connect(function() switchTab("Blindbox") end))
 
+-- ========================================================
+-- LOGIC HANDLERS
+-- ========================================================
 
 
-
+-- Minimize & Restore Window Animation
 local isMinimized = false
 table.insert(Connections, MiniBtn.Activated:Connect(function()
     isMinimized = not isMinimized
@@ -1364,11 +2259,13 @@ do
     end))
 end
 
+-- Close & Complete Cleanup
 local function shutdown()
     isScriptRunning = false
     pcall(stopTenantWorker)
     pcall(stopSpinWatcher)
     pcall(stopAntiAfk)
+    pcall(stopCleaningLoop)
     pcall(BlindboxHub.stopAll)
 
     for _, conn in ipairs(Connections) do
