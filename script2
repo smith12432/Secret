@@ -235,7 +235,6 @@ end
 
 Loader.step(0.32, "Remote terhubung ✔")
 
-=
 local TrashConfig = {
 
     PickupKeywords  = { "sampah", "trash", "garbage", "litter", "plastik", "plastic" },
@@ -1666,6 +1665,7 @@ local function createTabPill(title)
 end
 
 local TabTenantBtn = createTabPill("🏠 SEWA")
+local TabCleanBtn = createTabPill("🧹 CLEAN")
 local TabBlindboxBtn = createTabPill("🎁 BLINDBOX")
 
 -- ========================================================
@@ -1791,9 +1791,8 @@ do
     info.TextWrapped = true
     info.Parent = infoCard
 
-    local toggleBtn, toggleGrad = createHeroToggle(TenantPage, "ToggleTenantBtn", "▶  START AUTO ACC PENYEWA", -188)
-    local spinBtn, spinGrad = createHeroToggle(TenantPage, "ToggleSpinBtn", "▶  START AUTO SPIN (SAAT 10 PENYEWA)", -140)
-    local cleanBtn, cleanGrad = createHeroToggle(TenantPage, "ToggleCleanBtn", "▶  START AUTO CLEAN", -92)
+    local toggleBtn, toggleGrad = createHeroToggle(TenantPage, "ToggleTenantBtn", "▶  START AUTO ACC PENYEWA", -140)
+    local spinBtn, spinGrad = createHeroToggle(TenantPage, "ToggleSpinBtn", "▶  START AUTO SPIN (SAAT 10 PENYEWA)", -92)
     local afkBtn, afkGrad = createHeroToggle(TenantPage, "ToggleAfkBtn", "▶  START ANTI AFK", -44)
 
     onTenantUpdate = function()
@@ -1876,49 +1875,229 @@ do
     end
     table.insert(Connections, afkBtn.Activated:Connect(toggleAntiAfk))
 
-    -- Auto Clean (kotoran + sampah): tombol + info fase di teks tombol
-    local CLEAN_PHASE = { BERSIH = "BERSIHKAN", TUNGGU = "TUNGGU SAMPAH", AMBIL = "AMBIL SAMPAH", BUANG = "BUANG SAMPAH" }
-    onTrashUpdate = function()
-        if not isCleanRunning then return end
-        if not TrashState.Enabled then
-            cleanBtn.Text = "■  STOP AUTO CLEAN  [BERSIHKAN]"
-            return
-        end
-        local label = CLEAN_PHASE[TrashState.Phase] or TrashState.Phase
-        if TrashState.Phase == "BERSIH" and TrashState.CleanPercent then
-            label = string.format("%s %d%%", label, math.floor(TrashState.CleanPercent))
-        elseif TrashState.Phase == "AMBIL" or TrashState.Phase == "BUANG" then
-            label = string.format("%s %d/%d", label, getCarriedTrash(), TrashConfig.MaxCarry)
-        end
-        cleanBtn.Text = "■  STOP AUTO CLEAN  [" .. label .. "]"
-    end
-
-    local function toggleAutoClean()
-        isCleanRunning = not isCleanRunning
-
-        if isCleanRunning then
-            cleanGrad.Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, Color3.fromRGB(52, 211, 153)),
-                ColorSequenceKeypoint.new(1, Color3.fromRGB(16, 185, 129))
-            })
-            cleanBtn.Text = "■  STOP AUTO CLEAN (RUNNING)"
-            startCleaningLoop()
-        else
-            cleanGrad.Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, Color3.fromRGB(244, 63, 94)),
-                ColorSequenceKeypoint.new(1, Color3.fromRGB(225, 29, 72))
-            })
-            cleanBtn.Text = "▶  START AUTO CLEAN"
-            stopCleaningLoop()
-        end
-    end
-    table.insert(Connections, cleanBtn.Activated:Connect(toggleAutoClean))
-
     -- Nyala otomatis saat skrip dimuat: Auto Acc Penyewa + Auto Spin gratis (x10) + Anti-AFK
     toggleTenantAcc()
     toggleAutoSpin()
     toggleAntiAfk()
 end
+
+-- ========================================================
+-- TAB: AUTO CLEAN (TERPISAH) - toggle + atur delay
+-- ========================================================
+local CleanPage = (function()
+    local page = Instance.new("Frame")
+    page.Name = "CleanPage"
+    page.Size = UDim2.new(1, 0, 1, 0)
+    page.BackgroundTransparency = 1
+    page.Visible = false
+    page.Parent = ContentFrame
+
+    -- Kartu status
+    local statusCard = createModernCard(page, 48, 0)
+
+    local icon = Instance.new("TextLabel")
+    icon.Size = UDim2.new(0, 24, 0, 24)
+    icon.Position = UDim2.new(0, 12, 0.5, -12)
+    icon.BackgroundTransparency = 1
+    icon.Font = Enum.Font.GothamBold
+    icon.Text = "🧹"
+    icon.TextSize = 16
+    icon.Parent = statusCard
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -120, 0, 16)
+    title.Position = UDim2.new(0, 42, 0, 8)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBold
+    title.Text = "Auto Clean"
+    title.TextColor3 = Color3.fromRGB(240, 240, 250)
+    title.TextSize = 11
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Parent = statusCard
+
+    local sub = Instance.new("TextLabel")
+    sub.Size = UDim2.new(1, -120, 0, 14)
+    sub.Position = UDim2.new(0, 42, 0, 25)
+    sub.BackgroundTransparency = 1
+    sub.Font = Enum.Font.Gotham
+    sub.Text = string.format("Owner: %s | Room: %s", CleanState.KosanOwner, CleanState.RoomNumber)
+    sub.TextColor3 = Color3.fromRGB(140, 145, 165)
+    sub.TextSize = 10
+    sub.TextTruncate = Enum.TextTruncate.AtEnd
+    sub.TextXAlignment = Enum.TextXAlignment.Left
+    sub.Parent = statusCard
+
+    local badge = Instance.new("Frame")
+    badge.Size = UDim2.new(0, 68, 0, 22)
+    badge.Position = UDim2.new(1, -78, 0.5, -11)
+    badge.BackgroundColor3 = Color3.fromRGB(30, 33, 46)
+    badge.BorderSizePixel = 0
+    badge.Parent = statusCard
+    Instance.new("UICorner", badge).CornerRadius = UDim.new(0, 6)
+
+    local badgeText = Instance.new("TextLabel")
+    badgeText.Size = UDim2.new(1, 0, 1, 0)
+    badgeText.BackgroundTransparency = 1
+    badgeText.Font = Enum.Font.GothamBold
+    badgeText.Text = "● OFF"
+    badgeText.TextColor3 = Color3.fromRGB(160, 165, 185)
+    badgeText.TextSize = 9
+    badgeText.Parent = badge
+
+    -- Helper baris pengaturan (label kiri, kontrol kanan)
+    local function makeLabel(parent, text, posY, width)
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -width, 0, 24)
+        lbl.Position = UDim2.new(0, 12, 0, posY)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.GothamBold
+        lbl.Text = text
+        lbl.TextColor3 = Color3.fromRGB(230, 230, 245)
+        lbl.TextSize = 10
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Parent = parent
+        return lbl
+    end
+
+    local function makeToggleRow(parent, posY, text, get, set)
+        makeLabel(parent, text, posY, 80)
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(0, 54, 0, 24)
+        btn.Position = UDim2.new(1, -66, 0, posY)
+        btn.BorderSizePixel = 0
+        btn.Font = Enum.Font.GothamBold
+        btn.TextSize = 10
+        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btn.AutoButtonColor = false
+        btn.Parent = parent
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+        local function refresh()
+            local on = get()
+            btn.Text = on and "ON" or "OFF"
+            btn.BackgroundColor3 = on and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(70, 70, 90)
+        end
+        refresh()
+        table.insert(Connections, btn.Activated:Connect(function()
+            set(not get())
+            refresh()
+            onTrashUpdate()
+        end))
+    end
+
+    local function makeInputRow(parent, posY, text, get, set, minV, maxV)
+        makeLabel(parent, text, posY, 100)
+        local box = Instance.new("TextBox")
+        box.Size = UDim2.new(0, 76, 0, 24)
+        box.Position = UDim2.new(1, -88, 0, posY)
+        box.BackgroundColor3 = Color3.fromRGB(15, 16, 24)
+        box.BorderSizePixel = 0
+        box.Font = Enum.Font.GothamBold
+        box.TextColor3 = Color3.fromRGB(240, 240, 250)
+        box.TextSize = 10
+        box.ClearTextOnFocus = false
+        box.Parent = parent
+        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
+        local bStroke = Instance.new("UIStroke", box)
+        bStroke.Color = Color3.fromRGB(42, 46, 66)
+        bStroke.Thickness = 1
+
+        local function show() box.Text = tostring(get()) end
+        show()
+        table.insert(Connections, box.Focused:Connect(function()
+            TweenService:Create(bStroke, TWEEN_FAST, { Color = Color3.fromRGB(99, 102, 241) }):Play()
+        end))
+        table.insert(Connections, box.FocusLost:Connect(function()
+            TweenService:Create(bStroke, TWEEN_FAST, { Color = Color3.fromRGB(42, 46, 66) }):Play()
+            local v = tonumber(box.Text)
+            if v then set(math.clamp(v, minV, maxV)) end
+            show() -- nilai tidak valid dikembalikan ke nilai sebelumnya
+        end))
+    end
+
+    -- Kartu opsi
+    local optCard = createModernCard(page, 68, 54)
+    makeToggleRow(optCard, 8, "Sampah (ambil + buang)",
+        function() return TrashState.Enabled end,
+        function(v) TrashState.Enabled = v end)
+    makeToggleRow(optCard, 36, "Tekan E = instan",
+        function() return TrashConfig.EKeyInstant end,
+        function(v) TrashConfig.EKeyInstant = v end)
+
+    -- Kartu delay
+    local delayCard = createModernCard(page, 134, 128)
+    local delayHint = Instance.new("TextLabel")
+    delayHint.Size = UDim2.new(1, -24, 0, 12)
+    delayHint.Position = UDim2.new(0, 12, 0, 5)
+    delayHint.BackgroundTransparency = 1
+    delayHint.Font = Enum.Font.GothamBold
+    delayHint.Text = "PENGATURAN DELAY (DETIK) - 0 = INSTAN"
+    delayHint.TextColor3 = Color3.fromRGB(99, 102, 241)
+    delayHint.TextSize = 8
+    delayHint.TextXAlignment = Enum.TextXAlignment.Left
+    delayHint.Parent = delayCard
+
+    makeInputRow(delayCard, 20, "Delay ambil sampah",
+        function() return TrashConfig.PickupFireDelay end,
+        function(v) TrashConfig.PickupFireDelay = v end, 0, 5)
+    makeInputRow(delayCard, 48, "Delay buang sampah",
+        function() return TrashConfig.DisposeFireDelay end,
+        function(v) TrashConfig.DisposeFireDelay = v end, 0, 5)
+    makeInputRow(delayCard, 76, "Delay loop",
+        function() return CleanState.LoopInterval end,
+        function(v) CleanState.LoopInterval = math.max(v, CleanConfig.MinLoopInterval) end, CleanConfig.MinLoopInterval, 5)
+    makeInputRow(delayCard, 104, "Radius (stud)",
+        function() return CleanState.Radius end,
+        function(v) CleanState.Radius = v end, 1, 99999)
+
+    local toggleBtn, toggleGrad = createHeroToggle(page, "ToggleCleanBtn", "▶  START AUTO CLEAN", -44)
+
+    local CLEAN_PHASE = { BERSIH = "BERSIHKAN", TUNGGU = "TUNGGU SAMPAH", AMBIL = "AMBIL SAMPAH", BUANG = "BUANG SAMPAH" }
+    onTrashUpdate = function()
+        if not isCleanRunning then
+            sub.Text = string.format("Owner: %s | Room: %s", CleanState.KosanOwner, CleanState.RoomNumber)
+            return
+        end
+        if not TrashState.Enabled then
+            sub.Text = "Fase: BERSIHKAN (sampah OFF)"
+            return
+        end
+        local label = CLEAN_PHASE[TrashState.Phase] or TrashState.Phase
+        if TrashState.Phase == "BERSIH" and TrashState.CleanPercent then
+            label = string.format("%s %d%%", label, math.floor(TrashState.CleanPercent))
+        end
+        sub.Text = string.format("Fase: %s | Bawa: %d/%d", label, getCarriedTrash(), TrashConfig.MaxCarry)
+    end
+
+    table.insert(Connections, toggleBtn.Activated:Connect(function()
+        isCleanRunning = not isCleanRunning
+
+        if isCleanRunning then
+            toggleGrad.Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Color3.fromRGB(52, 211, 153)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(16, 185, 129))
+            })
+            toggleBtn.Text = "■  STOP AUTO CLEAN (RUNNING)"
+            badgeText.Text = "● ACTIVE"
+            badgeText.TextColor3 = Color3.fromRGB(52, 211, 153)
+            badge.BackgroundColor3 = Color3.fromRGB(20, 45, 35)
+            startCleaningLoop()
+        else
+            toggleGrad.Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Color3.fromRGB(244, 63, 94)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(225, 29, 72))
+            })
+            toggleBtn.Text = "▶  START AUTO CLEAN"
+            badgeText.Text = "● OFF"
+            badgeText.TextColor3 = Color3.fromRGB(160, 165, 185)
+            badge.BackgroundColor3 = Color3.fromRGB(30, 33, 46)
+            stopCleaningLoop()
+        end
+        onTrashUpdate()
+    end))
+
+    return page
+end)()
 
 -- ========================================================
 -- BLINDBOX PAGE (AUTO GACHA PAKAI UANG + BUKA 10 BOX)
@@ -2178,6 +2357,7 @@ local TAB_INACTIVE_TXT = Color3.fromRGB(120, 80, 90)
 
 local TAB_MAP = {
     Tenant = { page = TenantPage, btn = TabTenantBtn },
+    Clean = { page = CleanPage, btn = TabCleanBtn },
     Blindbox = { page = BlindboxPage, btn = TabBlindboxBtn },
 }
 
@@ -2196,6 +2376,7 @@ end
 switchTab("Tenant")
 
 table.insert(Connections, TabTenantBtn.Activated:Connect(function() switchTab("Tenant") end))
+table.insert(Connections, TabCleanBtn.Activated:Connect(function() switchTab("Clean") end))
 table.insert(Connections, TabBlindboxBtn.Activated:Connect(function() switchTab("Blindbox") end))
 
 -- ========================================================
